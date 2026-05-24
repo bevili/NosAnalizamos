@@ -1,0 +1,202 @@
+---
+title: "NosAnalizamos"
+author: "Belinda Villalta"
+date: "2026-05-24"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+## CARGA DE LIBRERÍAS
+
+```{r}
+if(!require("pacman")) install.packages("pacman")
+
+pacman::p_load(
+  tidyverse,
+  GGally,
+  janitor,
+  skimr,
+  lubridate,
+  reshape2,
+  knitr
+)
+```
+
+
+
+## CARGA Y LIMPIEZA 
+```{r}
+ruta <- "data/NosAutoanalizamos2022 - Hoja1.tsv"
+
+raw <- read.delim(
+  ruta,
+  header = FALSE,
+  sep = "\t",
+  stringsAsFactors = FALSE,
+  fill = TRUE
+)
+
+# fila con los nombres de columnas (viene “mal puesta” en el archivo)
+nombres <- as.character(raw[26, ])
+
+# limpiamos nombres raros o vacíos
+nombres[is.na(nombres) | nombres == "" | nombres == " "] <- "vacia"
+nombres <- make.unique(nombres)
+
+colnames(raw) <- nombres
+
+# nos quedamos con los datos reales (a partir de la fila 27)
+datos <- raw[27:nrow(raw), ]
+
+# quitamos columnas sin nombre útil
+datos <- datos[, !is.na(colnames(datos)) & colnames(datos) != ""]
+
+# dejamos nombres en formato más limpio
+names(datos) <- janitor::make_clean_names(names(datos))
+
+# convertir vacíos a NA (importante)
+datos[datos == ""] <- NA
+
+# quitar filas completamente vacías
+datos <- datos[rowSums(!is.na(datos)) > 0, ]
+
+# comprobar nombres
+names(datos)
+```
+
+
+
+##SELECCIÓN DE NOTAS
+
+```{r}
+notas <- datos %>%
+  select(alg, anm, fp, dcs, md)
+```
+
+
+## LIMPIEZA DE NOTAS
+
+```{r}
+limpiar_nota <- function(x){
+
+  x <- trimws(x)
+
+  # en el dataset "NC" parece significar no calificado
+  x[x == "NC"] <- "3"
+
+  # cualquier cosa que no sea número la pasamos a NA
+  x[!grepl("^[0-9]+(\\.[0-9]+)?$", x)] <- NA
+
+  as.numeric(x)
+}
+```
+
+
+## TRANSFORMACIÓN
+
+```{r}
+notas <- notas %>%
+  mutate(across(everything(), limpiar_nota))
+
+save(notas, file = "Notas.RData")
+```
+
+
+##ESTADÍSTICOS
+
+```{r}
+estadisticos <- notas %>%
+  summarise(
+    across(
+      everything(),
+      list(
+        min = ~min(., na.rm = TRUE),
+        p25 = ~quantile(., 0.25, na.rm = TRUE),
+        mediana = ~median(., na.rm = TRUE),
+        media = ~mean(., na.rm = TRUE),
+        sd = ~sd(., na.rm = TRUE),
+        p75 = ~quantile(., 0.75, na.rm = TRUE),
+        max = ~max(., na.rm = TRUE)
+      )
+    )
+  )
+
+GGally::ggpairs(notas)
+```
+
+
+
+##CORRELACIONES
+
+```{r}
+cor_pearson <- cor(notas, use = "pairwise.complete.obs", method = "pearson")
+cor_spearman <- cor(notas, use = "pairwise.complete.obs", method = "spearman")
+covarianza <- cov(notas, use = "pairwise.complete.obs")
+```
+
+
+
+## MÁXIMA CORRELACIÓN
+
+```{r}
+cor_aux <- cor_pearson
+diag(cor_aux) <- NA
+
+which(cor_aux == max(cor_aux, na.rm = TRUE), arr.ind = TRUE)
+```
+
+
+## BOXPLOT
+
+```{r}
+notas_long <- notas %>%
+  pivot_longer(
+    everything(),
+    names_to = "Asignatura",
+    values_to = "Nota"
+  )
+
+ggplot(notas_long, aes(x = Asignatura, y = Nota)) +
+  geom_boxplot()
+```
+
+## BOXPLOT POR SEXO
+
+```{r}
+notas_sexo <- bind_cols(
+  sex = datos$sex,
+  notas
+)
+
+notas_long <- notas_sexo %>%
+  pivot_longer(
+    -sex,
+    names_to = "Asignatura",
+    values_to = "Nota"
+  )
+
+ggplot(notas_long, aes(x = Asignatura, y = Nota, fill = sex)) +
+  geom_boxplot()
+```
+
+
+## ALUMNOS COMPLETOS
+
+```{r}
+completos <- datos %>%
+  select(id, alg, anm, fp, dcs, md) %>%
+  drop_na()
+
+completos_long <- completos %>%
+  pivot_longer(-id, names_to = "Asignatura", values_to = "Nota")
+
+ggplot(completos_long,
+       aes(x = id, y = Nota, color = Asignatura, group = Asignatura)) +
+  geom_line() +
+  geom_point() +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5))
+```
